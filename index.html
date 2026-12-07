@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="NFC Клиент" />
+  <link rel="manifest" href="manifest.json" />
+  <title>NFC Клиент</title>
+  <style>
+    :root {
+      --bg: #f2f2f7;
+      --card: #ffffff;
+      --primary: #007aff;
+      --danger: #ff3b30;
+      --text: #1c1c1e;
+      --muted: #6e6e73;
+      --ok: #34c759;
+      --border: #d1d1d6;
+    }
+    * {
+      box-sizing: border-box;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    body {
+      margin: 0;
+      padding: calc(20px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+    }
+    .container {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card {
+      background: var(--card);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    }
+    h1 {
+      font-size: 20px;
+      margin: 0 0 6px;
+    }
+    .hint {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.45;
+      margin: 0;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    input {
+      width: 100%;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 16px;
+      margin-bottom: 12px;
+      background: #fafafa;
+      color: var(--text);
+    }
+    button {
+      width: 100%;
+      padding: 14px;
+      border: none;
+      border-radius: 12px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--primary);
+      color: #ffffff;
+    }
+    button.secondary {
+      background: #e5e5ea;
+      color: var(--text);
+      margin-top: 8px;
+    }
+    button.danger {
+      background: transparent;
+      color: var(--danger);
+      padding: 10px;
+      margin-top: 6px;
+      font-size: 14px;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .saved-box {
+      font-size: 14px;
+      background: #f9f9fb;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #e5e5ea;
+      word-break: break-all;
+      line-height: 1.4;
+    }
+    .status {
+      font-size: 14px;
+      margin-top: 10px;
+      min-height: 20px;
+      line-height: 1.4;
+    }
+    .status.ok { color: var(--ok); }
+    .status.err { color: var(--danger); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>NFC Клиент</h1>
+      <p class="hint" id="platformHint"></p>
+    </div>
+
+    <div class="card">
+      <label for="apiUrl">URL сервера (POST)</label>
+      <input id="apiUrl" type="url" autocomplete="url" placeholder="https://api.example.com/api/nfc/event" />
+
+      <label for="tagInput">Значение метки (или параметр ?tag=...)</label>
+      <input id="tagInput" type="text" placeholder="Например: A-214" />
+
+      <button class="secondary" id="saveBtn" type="button">Сохранить данные</button>
+      <button class="secondary" id="scanBtn" type="button" style="display: none;">Сканировать NFC (Android)</button>
+    </div>
+
+    <div class="card">
+      <label>Сохранённые данные (localStorage)</label>
+      <div class="saved-box" id="savedView">Нет сохранённых данных</div>
+      <button class="danger" id="clearBtn" type="button" style="display: none;">Очистить сохранённые данные</button>
+
+      <div class="status" id="statusMsg"></div>
+      <button id="sendBtn" type="button" style="margin-top: 10px;">Отправить данные</button>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = "nfc_saved_record";
+    const STORAGE_URL_KEY = "nfc_api_url";
+
+    const apiUrlInput = document.getElementById("apiUrl");
+    const tagInput = document.getElementById("tagInput");
+    const savedView = document.getElementById("savedView");
+    const statusMsg = document.getElementById("statusMsg");
+    const saveBtn = document.getElementById("saveBtn");
+    const scanBtn = document.getElementById("scanBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const sendBtn = document.getElementById("sendBtn");
+    const platformHint = document.getElementById("platformHint");
+
+    function loadRecord() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function saveRecord(payload) {
+      const record = {
+        payload,
+        savedAt: new Date().toISOString()
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(record));
+      return record;
+    }
+
+    function renderSaved() {
+      const record = loadRecord();
+      if (record && record.payload) {
+        const dateStr = new Date(record.savedAt).toLocaleString();
+        savedView.textContent = `Значение: ${record.payload}\nСохранено: ${dateStr}`;
+        savedView.style.whiteSpace = "pre-line";
+        clearBtn.style.display = "block";
+        sendBtn.disabled = false;
+      } else {
+        savedView.textContent = "Нет сохранённых данных";
+        clearBtn.style.display = "none";
+        sendBtn.disabled = true;
+      }
+    }
+
+    function setStatus(text, type = "") {
+      statusMsg.textContent = text;
+      statusMsg.className = type ? `status ${type}` : "status";
+    }
+
+    // Проверка поддержки Web NFC (есть в Android Chrome, отсутствует в iOS Safari)
+    if ("NDEFReader" in window) {
+      scanBtn.style.display = "block";
+      platformHint.textContent = "Web NFC поддерживается: можно сканировать метку кнопкой.";
+    } else {
+      platformHint.textContent =
+        "В iOS Safari Web NFC недоступен. Значение можно передать через URL (?tag=...) или ввести вручную, сохранить и отправлять кнопкой.";
+    }
+
+    // Инициализация из URL (?tag=...) и localStorage
+    const params = new URLSearchParams(window.location.search);
+    const urlTag = params.get("tag");
+    if (urlTag && urlTag.trim()) {
+      saveRecord(urlTag.trim());
+    }
+
+    apiUrlInput.value = localStorage.getItem(STORAGE_URL_KEY) || "https://api.example.com/api/nfc/event";
+    const existing = loadRecord();
+    if (existing && existing.payload) {
+      tagInput.value = existing.payload;
+    }
+    renderSaved();
+
+    apiUrlInput.addEventListener("input", () => {
+      localStorage.setItem(STORAGE_URL_KEY, apiUrlInput.value.trim());
+    });
+
+    saveBtn.addEventListener("click", () => {
+      const val = tagInput.value.trim();
+      const url = apiUrlInput.value.trim();
+      if (!val) {
+        setStatus("Введите значение метки для сохранения.", "err");
+        return;
+      }
+      saveRecord(val);
+      if (url) {
+        localStorage.setItem(STORAGE_URL_KEY, url);
+      }
+      renderSaved();
+      setStatus("Сохранено в localStorage.", "ok");
+    });
+
+    clearBtn.addEventListener("click", () => {
+      localStorage.removeItem(STORAGE_KEY);
+      tagInput.value = "";
+      renderSaved();
+      setStatus("Сохранённые данные удалены.");
+    });
+
+    scanBtn.addEventListener("click", async () => {
+      try {
+        const ndef = new NDEFReader();
+        await ndef.scan();
+        setStatus("Поднесите NFC-метку к телефону...");
+        ndef.onreading = (event) => {
+          const record = event.message.records[0];
+          let payload = event.serialNumber || "";
+          if (record) {
+            const decoder = new TextDecoder(record.encoding || "utf-8");
+            payload = decoder.decode(record.data) || payload;
+          }
+          if (!payload) {
+            setStatus("Метка прочитана, но данные пусты.", "err");
+            return;
+          }
+          saveRecord(payload);
+          tagInput.value = payload;
+          renderSaved();
+          setStatus("Метка считана и сохранена.", "ok");
+        };
+      } catch (err) {
+        setStatus("Ошибка NFC: " + err.message, "err");
+      }
+    });
+
+    sendBtn.addEventListener("click", async () => {
+      const record = loadRecord();
+      const url = apiUrlInput.value.trim();
+
+      if (!record || !record.payload) {
+        setStatus("Сначала сохраните данные.", "err");
+        return;
+      }
+      if (!url) {
+        setStatus("Укажите URL сервера.", "err");
+        return;
+      }
+
+      localStorage.setItem(STORAGE_URL_KEY, url);
+      sendBtn.disabled = true;
+      setStatus("Отправка...");
+
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            payload: record.payload,
+            savedAt: record.savedAt,
+            sentAt: new Date().toISOString()
+          })
+        });
+
+        if (response.ok) {
+          setStatus(`Успешно отправлено (HTTP ${response.status}).`, "ok");
+        } else {
+          setStatus(`Ошибка сервера: HTTP ${response.status}.`, "err");
+        }
+      } catch (err) {
+        setStatus("Сетевая ошибка или блокировка CORS: " + err.message, "err");
+      } finally {
+        renderSaved();
+      }
+    });
+  </script>
+</body>
+</html>
